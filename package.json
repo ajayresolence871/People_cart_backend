@@ -1,0 +1,40 @@
+{
+  "name": "people-cart-backend",
+  "version": "1.0.0",
+  "description": "Custom backend for People Cart",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "razorpay:reconcile": "node scripts/reconcile-razorpay-attempts.js",
+    "razorpay:webhooks": "node scripts/process-razorpay-webhooks.js",
+    "seed:roles": "node scripts/seed-roles.js",
+    "test:integration:checkout": "node scripts/run-checkout-integration-tests.js",
+    "test:integration:inventory": "node scripts/run-inventory-integration-tests.js",
+    "test:integration:admin-customers": "node scripts/run-admin-customer-integration-tests.js",
+    "test:integration:admin-analytics": "node scripts/run-admin-analytics-integration-tests.js",
+    "test:integration:admin-orders": "node scripts/run-admin-order-integration-tests.js",
+    "test:integration:delivery": "node scripts/run-delivery-integration-tests.js",
+    "test:integration:razorpay": "node scripts/run-razorpay-integration-tests.js",
+    "test:integration:wishlist": "node scripts/run-wishlist-integration-tests.js",
+    "test:integration:quick-order-modes": "node scripts/run-quick-order-integration-tests.js",
+    "test:integration:households": "node scripts/run-household-integration-tests.js"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "morgan": "^1.12.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14",
+    "prisma": "^7.10.1"
+  }
+}

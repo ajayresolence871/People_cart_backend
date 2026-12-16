@@ -1,0 +1,394 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CUSTOMER         @map("customer")
+  ADMIN            @map("admin")
+  DELIVERY_PARTNER @map("delivery_partner")
+}
+
+enum DeliveryAssignmentStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  fullName     String   @map("full_name")
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  orders                     Order[]              @relation("CustomerOrders")
+  assignedOrders             Order[]              @relation("DeliveryPartnerOrders")
+  orderStatusChanges         OrderStatusHistory[] @relation("OrderStatusHistoryActor")
+  deliveryAssignments        DeliveryAssignment[] @relation("DeliveryAssignmentPartner")
+  createdDeliveryAssignments DeliveryAssignment[] @relation("DeliveryAssignmentAdmin")
+  addresses                  CustomerAddress[]
+
+  events                   CustomerEvent[]
+  wishlistItems            CustomerWishlist[]
+  householdMemberships     HouseholdMember[]
+  createdHouseholds        Household[]                   @relation("HouseholdCreator")
+  quickOrderModes          QuickOrderMode[]
+  sharedBasketItemsAdded   SharedBasketItem[]
+  razorpayCheckoutAttempts RazorpayCheckoutAttempt[]
+  inventoryAdjustments     InventoryAdjustment[]         @relation("InventoryAdjustmentAdmin")
+  customerStatusChanges    CustomerAccountStatusChange[] @relation("CustomerStatusTarget")
+  adminStatusChanges       CustomerAccountStatusChange[] @relation("CustomerStatusAdmin")
+
+  @@map("users")
+}
+
+model Product {
+  id            BigInt   @id @default(autoincrement())
+  name          String
+  description   String?
+  price         Decimal  @db.Decimal(10, 2)
+  imageUrl      String?  @map("image_url")
+  categoryId    BigInt?  @map("category_id")
+  stockQuantity Int      @default(0) @map("stock_quantity")
+  maxPurchaseQuantity Int? @map("max_purchase_quantity")
+  isAvailable   Boolean  @default(true) @map("is_available")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  orderItems           OrderItem[]
+  category             Category?             @relation(fields: [categoryId], references: [id], onDelete: NoAction)
+  wishlistItems        CustomerWishlist[]
+  sharedBasketItems    SharedBasketItem[]
+  inventoryAdjustments InventoryAdjustment[]
+
+  @@map("products")
+}
+
+model Category {
+  id        BigInt   @id @default(autoincrement())
+  name      String   @unique
+  imageUrl  String?  @map("image_url")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  isActive  Boolean  @default(true) @map("is_active")
+
+  products Product[]
+
+  @@map("categories")
+}
+
+model Order {
+  id                        BigInt   @id @default(autoincrement())
+  userId                    String   @map("user_id") @db.Uuid
+  householdId               BigInt?  @map("household_id")
+  householdName             String?  @map("household_name")
+  totalAmount               Decimal  @map("total_amount") @db.Decimal(10, 2)
+  status                    String   @default("placed")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  assignedDeliveryPartnerId String?  @map("assigned_delivery_partner_id") @db.Uuid
+  deliveryAddressSnapshot   Json?    @map("delivery_address_snapshot")
+  paymentMethod             String?  @map("payment_method")
+  paymentStatus             String?  @map("payment_status")
+
+  items                   OrderItem[]
+  statusHistory           OrderStatusHistory[]
+  deliveryAssignments     DeliveryAssignment[]
+  customer                User                     @relation("CustomerOrders", fields: [userId], references: [id])
+  razorpayCheckoutAttempt RazorpayCheckoutAttempt?
+  deliveryPartner         User?                    @relation("DeliveryPartnerOrders", fields: [assignedDeliveryPartnerId], references: [id], onDelete: SetNull)
+  household               Household?               @relation(fields: [householdId], references: [id], onDelete: SetNull)
+
+  @@index([assignedDeliveryPartnerId, status, createdAt(sort: Desc)], where: raw("assigned_delivery_partner_id IS NOT NULL"), map: "orders_assigned_delivery_partner_status_idx")
+  @@index([householdId, createdAt(sort: Desc)], map: "orders_household_id_created_at_idx")
+  @@map("orders")
+}
+
+model OrderItem {
+  id          BigInt  @id @default(autoincrement())
+  orderId     BigInt  @map("order_id")
+  productId   BigInt? @map("product_id")
+  productName String  @map("product_name")
+  quantity    Int
+  unitPrice   Decimal @map("unit_price") @db.Decimal(10, 2)
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id             BigInt   @id @default(autoincrement())
+  orderId        BigInt   @map("order_id")
+  previousStatus String   @map("previous_status")
+  newStatus      String   @map("new_status")
+  actorUserId    String   @map("actor_user_id") @db.Uuid
+  actorRole      String   @map("actor_role")
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: NoAction)
+  actor User  @relation("OrderStatusHistoryActor", fields: [actorUserId], references: [id], onDelete: NoAction)
+
+  @@index([orderId, createdAt(sort: Desc), id(sort: Desc)], map: "order_status_history_order_created_idx")
+  @@index([actorUserId, createdAt(sort: Desc), id(sort: Desc)], map: "order_status_history_actor_created_idx")
+  @@map("order_status_history")
+}
+
+model DeliveryAssignment {
+  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId           BigInt                   @map("order_id")
+  deliveryPartnerId String                   @map("delivery_partner_id") @db.Uuid
+  adminUserId       String                   @map("admin_user_id") @db.Uuid
+  status            DeliveryAssignmentStatus @default(PENDING)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  respondedAt       DateTime?                @map("responded_at") @db.Timestamptz(6)
+  acceptedAt        DateTime?                @map("accepted_at") @db.Timestamptz(6)
+  pickedUpAt        DateTime?                @map("picked_up_at") @db.Timestamptz(6)
+  deliveredAt       DateTime?                @map("delivered_at") @db.Timestamptz(6)
+  rejectionReason   String?                  @map("rejection_reason")
+
+  order           Order @relation(fields: [orderId], references: [id], onDelete: NoAction)
+  deliveryPartner User  @relation("DeliveryAssignmentPartner", fields: [deliveryPartnerId], references: [id], onDelete: NoAction)
+  admin           User  @relation("DeliveryAssignmentAdmin", fields: [adminUserId], references: [id], onDelete: NoAction)
+
+  @@unique([orderId], where: raw("status IN ('PENDING', 'ACCEPTED')"), map: "delivery_assignments_one_active_order_key")
+  @@index([deliveryPartnerId, status, createdAt(sort: Desc)], map: "delivery_assignments_partner_status_created_idx")
+  @@index([orderId, createdAt(sort: Desc)], map: "delivery_assignments_order_created_idx")
+  @@map("delivery_assignments")
+}
+
+model CustomerAddress {
+  userId        String   @map("user_id") @db.Uuid
+  id            String
+  tag           String
+  houseNo       String   @map("house_no")
+  area          String
+  landmark      String   @default("")
+  recipientName String   @map("recipient_name")
+  phoneNumber   String   @map("phone_number")
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user          User     @relation(fields: [userId], references: [id])
+
+  @@id([userId, id])
+  @@map("customer_addresses")
+}
+
+model CustomerEvent {
+  id           BigInt   @id @default(autoincrement())
+  userId       String   @map("user_id") @db.Uuid
+  eventType    String   @map("event_type")
+  productId    String?  @map("product_id")
+  searchTerm   String?  @map("search_term")
+  resultsCount Int?     @map("results_count")
+  orderId      String?  @map("order_id")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, orderId], where: raw("event_type = 'checkout_completed'"), map: "customer_events_checkout_once_idx")
+  @@index([createdAt(sort: Desc)], map: "customer_events_created_at_idx")
+  @@index([productId, eventType], where: raw("product_id IS NOT NULL"), map: "customer_events_product_type_idx")
+  @@index([searchTerm], where: raw("event_type = 'search'"), map: "customer_events_search_term_idx")
+  @@index([eventType, createdAt(sort: Desc)], map: "customer_events_type_created_at_idx")
+  @@map("customer_events")
+}
+
+model CustomerWishlist {
+  userId    String   @map("user_id") @db.Uuid
+  productId BigInt   @map("product_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([userId, productId], map: "customer_wishlist_user_product_key")
+  @@map("customer_wishlist")
+}
+
+model Household {
+  id        BigInt   @id @default(autoincrement())
+  name      String
+  joinCode  String   @unique @map("join_code")
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  creator           User               @relation("HouseholdCreator", fields: [createdBy], references: [id])
+  members           HouseholdMember[]
+  sharedBasketItems SharedBasketItem[]
+  orders            Order[]
+
+  @@map("households")
+}
+
+model HouseholdMember {
+  householdId BigInt    @map("household_id")
+  userId      String    @map("user_id") @db.Uuid
+  memberRole  String    @default("member") @map("member_role")
+  joinedAt    DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@id([householdId, userId])
+  @@map("household_members")
+}
+
+model QuickOrderMode {
+  id           String   @id
+  userId       String   @map("user_id") @db.Uuid
+  name         String
+  iconName     String?  @default("custom") @map("icon_name")
+  tagline      String?  @default("Custom collection")
+  isPredefined Boolean? @default(false) @map("is_predefined")
+  createdAt    DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("updated_at") @db.Timestamptz(6)
+
+  items QuickOrderModeItem[]
+  user  User                 @relation(fields: [userId], references: [id])
+
+  @@index([userId], map: "idx_quick_order_modes_user_id")
+  @@map("quick_order_modes")
+}
+
+model QuickOrderModeItem {
+  id        String   @id
+  modeId    String   @map("mode_id")
+  productId String   @map("product_id")
+  quantity  Int      @default(1)
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("created_at") @db.Timestamptz(6)
+
+  mode QuickOrderMode @relation(fields: [modeId], references: [id], onDelete: Cascade)
+
+  @@unique([modeId, productId], map: "uq_mode_product")
+  @@map("quick_order_mode_items")
+}
+
+model SharedBasketItem {
+  id          BigInt   @id @default(autoincrement())
+  householdId BigInt   @map("household_id")
+  productId   BigInt   @map("product_id")
+  quantity    Int      @default(1)
+  addedBy     String   @map("added_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  addedByUser User      @relation(fields: [addedBy], references: [id])
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: NoAction)
+
+  @@unique([householdId, productId], map: "shared_basket_items_household_id_product_id_key")
+  @@map("shared_basket_items")
+}
+
+model RazorpayCheckoutAttempt {
+  id                            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                        String    @map("user_id") @db.Uuid
+  idempotencyKey                String    @map("idempotency_key") @db.Uuid
+  razorpayOrderId               String?   @unique @map("razorpay_order_id")
+  razorpayPaymentId             String?   @unique @map("razorpay_payment_id")
+  itemsSnapshot                 Json      @map("items_snapshot")
+  addressSnapshot               Json      @map("address_snapshot")
+  totalAmount                   Decimal   @map("total_amount") @db.Decimal(12, 2)
+  amountPaise                   BigInt    @map("amount_paise")
+  status                        String
+  orderId                       BigInt?   @unique @map("order_id")
+  reconciliationData            Json?     @map("reconciliation_data")
+  householdId                   BigInt?   @map("household_id")
+  householdName                 String?   @map("household_name")
+  captureClaimToken             String?   @map("capture_claim_token") @db.Uuid
+  captureClaimExpiresAt         DateTime? @map("capture_claim_expires_at") @db.Timestamptz(6)
+  gatewayOrderClaimToken        String?   @map("gateway_order_claim_token") @db.Uuid
+  gatewayOrderClaimExpiresAt    DateTime? @map("gateway_order_claim_expires_at") @db.Timestamptz(6)
+  gatewayOrderCreationStartedAt DateTime? @map("gateway_order_creation_started_at") @db.Timestamptz(6)
+  reconciliationClaimToken      String?   @map("reconciliation_claim_token") @db.Uuid
+  reconciliationClaimExpiresAt  DateTime? @map("reconciliation_claim_expires_at") @db.Timestamptz(6)
+  reconciliationAttempts        Int       @default(0) @map("reconciliation_attempts")
+  reconciliationLastCheckedAt   DateTime? @map("reconciliation_last_checked_at") @db.Timestamptz(6)
+  reconciliationOutcome         String?   @map("reconciliation_outcome")
+  reconciliationNextAt          DateTime? @map("reconciliation_next_at") @db.Timestamptz(6)
+  createdAt                     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt                     DateTime  @default(dbgenerated("(now() + '00:30:00'::interval)")) @map("expires_at") @db.Timestamptz(6)
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: NoAction)
+  user  User   @relation(fields: [userId], references: [id])
+
+  @@unique([userId, idempotencyKey])
+  @@map("razorpay_checkout_attempts")
+}
+
+model RazorpayWebhookEvent {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId                  String?   @unique @map("event_id") @db.VarChar(255)
+  eventType                String    @map("event_type") @db.VarChar(100)
+  paymentId                String?   @map("payment_id") @db.VarChar(64)
+  orderId                  String?   @map("order_id") @db.VarChar(64)
+  accountId                String?   @map("account_id") @db.VarChar(255)
+  rawBodySha256            String    @map("raw_body_sha256") @db.Char(64)
+  receivedAt               DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processingStatus         String    @default("pending") @map("processing_status") @db.VarChar(30)
+  retryCount               Int       @default(0) @map("retry_count")
+  lastOutcome              String?   @map("last_outcome") @db.VarChar(120)
+  lastError                String?   @map("last_error") @db.VarChar(80)
+  processedAt              DateTime? @map("processed_at") @db.Timestamptz(6)
+  nextAttemptAt            DateTime? @map("next_attempt_at") @db.Timestamptz(6)
+  processingClaimToken     String?   @map("processing_claim_token") @db.Uuid
+  processingClaimExpiresAt DateTime? @map("processing_claim_expires_at") @db.Timestamptz(6)
+
+  @@index([processingStatus, nextAttemptAt, receivedAt], map: "razorpay_webhook_events_due_idx")
+  @@index([orderId], map: "razorpay_webhook_events_order_id_idx")
+  @@index([paymentId], map: "razorpay_webhook_events_payment_id_idx")
+  @@map("razorpay_webhook_events")
+}
+
+model RazorpayWebhookEventConflict {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId           String   @map("event_id") @db.VarChar(255)
+  originalDigest    String   @map("original_digest") @db.Char(64)
+  conflictingDigest String   @map("conflicting_digest") @db.Char(64)
+  receivedAt        DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  @@unique([eventId, conflictingDigest], map: "razorpay_webhook_event_conflicts_event_digest_key")
+  @@index([eventId, receivedAt], map: "razorpay_webhook_event_conflicts_event_received_idx")
+  @@map("razorpay_webhook_event_conflicts")
+}
+
+model InventoryAdjustment {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId             BigInt   @map("product_id")
+  adminUserId           String   @map("admin_user_id") @db.Uuid
+  previousStockQuantity Int      @map("previous_stock_quantity")
+  newStockQuantity      Int      @map("new_stock_quantity")
+  quantityDifference    Int      @map("quantity_difference")
+  reason                String
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: NoAction)
+  admin   User    @relation("InventoryAdjustmentAdmin", fields: [adminUserId], references: [id], onDelete: NoAction)
+
+  @@index([productId, createdAt(sort: Desc), id(sort: Desc)], map: "inventory_adjustments_product_created_idx")
+  @@index([adminUserId, createdAt(sort: Desc)], map: "inventory_adjustments_admin_created_idx")
+  @@map("inventory_adjustments")
+}
+
+model CustomerAccountStatusChange {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId       String   @map("customer_id") @db.Uuid
+  adminUserId      String   @map("admin_user_id") @db.Uuid
+  previousIsActive Boolean  @map("previous_is_active")
+  newIsActive      Boolean  @map("new_is_active")
+  reason           String
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer User @relation("CustomerStatusTarget", fields: [customerId], references: [id], onDelete: NoAction)
+  admin    User @relation("CustomerStatusAdmin", fields: [adminUserId], references: [id], onDelete: NoAction)
+
+  @@index([customerId, createdAt(sort: Desc), id(sort: Desc)], map: "customer_account_status_customer_created_idx")
+  @@index([adminUserId, createdAt(sort: Desc)], map: "customer_account_status_admin_created_idx")
+  @@map("customer_account_status_changes")
+}
